@@ -120,9 +120,9 @@
           mesh.traverse(n => { if (n.isMesh && n.material) { n.material = n.material.clone(); n.material.color.set(this.data.color); } });
         }
       });
-
-            AFRAME.registerComponent('gorilla-rig', {
-        schema: { pushForce: { type: 'number', default: 2.0 }, gravity: { type: 'number', default: -16.0 } },
+      
+      AFRAME.registerComponent('gorilla-rig', {
+        schema: { pushForce: { type: 'number', default: 2.2 }, gravity: { type: 'number', default: -15.0 } },
         init: function () {
           this.vel = new THREE.Vector3();
           this.pL = new THREE.Vector3();
@@ -130,6 +130,7 @@
           this.wL = new THREE.Vector3();
           this.wR = new THREE.Vector3();
           this.stick = new THREE.Vector2();
+          this.yaw = new THREE.Euler(0, 0, 0, 'YXZ');
           this.ok = false;
           this.bound = false;
         },
@@ -140,7 +141,6 @@
           if (!this.cam) this.cam = document.querySelector('#player-cam');
           if (!this.lH || !this.rH || !this.cam) return;
 
-          // Bind thumbstick once hands exist
           if (!this.bound) {
             this.bound = true;
             this.lH.addEventListener('thumbstickmoved', e => this.stick.set(e.detail.x, e.detail.y));
@@ -163,18 +163,20 @@
             return;
           }
 
-          // Waist-height floor reach (0.85m) + wall collisions
+          // Rotate hand swing to match the direction your head is facing
+          this.yaw.y = this.cam.object3D.rotation.y;
+
           if (this.wL.y <= 0.85 || this.hit(this.wL)) {
-            let d = new THREE.Vector3().subVectors(lPos, this.pL);
-            this.vel.x -= (d.x / dt) * 0.4 * this.data.pushForce;
-            this.vel.z -= (d.z / dt) * 0.4 * this.data.pushForce;
-            if (d.y < -0.004) this.vel.y = Math.max(this.vel.y, (-d.y / dt) * 0.8 * this.data.pushForce);
+            let d = new THREE.Vector3().subVectors(lPos, this.pL).applyEuler(this.yaw);
+            this.vel.x -= (d.x / dt) * 1.4 * this.data.pushForce;
+            this.vel.z -= (d.z / dt) * 1.4 * this.data.pushForce;
+            if (d.y < -0.004) this.vel.y = Math.max(this.vel.y, (-d.y / dt) * 0.65 * this.data.pushForce);
           }
           if (this.wR.y <= 0.85 || this.hit(this.wR)) {
-            let d = new THREE.Vector3().subVectors(rPos, this.pR);
-            this.vel.x -= (d.x / dt) * 0.4 * this.data.pushForce;
-            this.vel.z -= (d.z / dt) * 0.4 * this.data.pushForce;
-            if (d.y < -0.004) this.vel.y = Math.max(this.vel.y, (-d.y / dt) * 0.8 * this.data.pushForce);
+            let d = new THREE.Vector3().subVectors(rPos, this.pR).applyEuler(this.yaw);
+            this.vel.x -= (d.x / dt) * 1.4 * this.data.pushForce;
+            this.vel.z -= (d.z / dt) * 1.4 * this.data.pushForce;
+            if (d.y < -0.004) this.vel.y = Math.max(this.vel.y, (-d.y / dt) * 0.65 * this.data.pushForce);
           }
 
           // Left thumbstick smooth walking
@@ -188,13 +190,21 @@
             this.vel.addScaledVector(right, -this.stick.x * 40 * dt);
           }
 
-          this.vel.y += this.data.gravity * dt;
-          this.vel.x *= 0.88;
-          this.vel.z *= 0.88;
-
           let pos = this.el.object3D.position;
+          const onGround = pos.y <= 0.02;
+
+          // Keep momentum in the air (0.97), slow down cleanly on the ground (0.84)
+          const drag = onGround ? 0.84 : 0.97;
+          this.vel.y += this.data.gravity * dt;
+          this.vel.x *= drag;
+          this.vel.z *= drag;
+
+          // Cap max launch speed so you don't fly across the entire map in one swing
+          this.vel.x = THREE.MathUtils.clamp(this.vel.x, -12, 12);
+          this.vel.z = THREE.MathUtils.clamp(this.vel.z, -12, 12);
+
           pos.addScaledVector(this.vel, dt);
-          if (pos.y <= 0) { pos.y = 0; this.velocity && (this.velocity.y = 0); this.vel.y = 0; }
+          if (pos.y <= 0) { pos.y = 0; this.vel.y = 0; }
           pos.x = THREE.MathUtils.clamp(pos.x, -23, 23);
           pos.z = THREE.MathUtils.clamp(pos.z, -23, 23);
 
@@ -210,6 +220,7 @@
           return false;
         }
       });
+
 
       AFRAME.registerComponent('rhinestone-eyes', {
         init: function () { this.cam = document.querySelector('#player-cam'); this.pos = new THREE.Vector3(); this.tgt = new THREE.Vector3(); this.dir = new THREE.Vector3(); },
