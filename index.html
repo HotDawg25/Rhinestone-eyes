@@ -31,6 +31,7 @@
     window.peer = null;
     window.connections = [];
     window.remoteAvatars = {};
+    let leftLeg = null, rightLeg = null;
 
     function el(tag, attrs = {}, parent = null) {
       const n = document.createElement(tag);
@@ -67,17 +68,17 @@
         const scene = document.querySelector('a-scene');
         if (!window.remoteAvatars[conn.peer]) {
           const g = el('a-entity', {}, scene);
-          el('a-entity', { class: 'r-head', 'gltf-model': '#head-model', 'tint-model': '', scale: '0.01 0.01 0.01' }, g);
-          el('a-entity', { class: 'r-torso', 'gltf-model': '#torso-model', 'tint-model': '', scale: '0.01 0.01 0.01' }, g);
-          el('a-entity', { class: 'r-left', 'gltf-model': '#arm-model', 'tint-model': '', scale: '-0.01 0.01 0.01' }, g);
-          el('a-entity', { class: 'r-right', 'gltf-model': '#arm-model', 'tint-model': '', scale: '0.01 0.01 0.01' }, g);
+          el('a-entity', { class: 'r-head', 'gltf-model': '#head-model', 'tint-model': '', scale: '0.015 0.015 0.015' }, g);
+          el('a-entity', { class: 'r-torso', 'gltf-model': '#torso-model', 'tint-model': '', scale: '0.015 0.015 0.015' }, g);
+          el('a-entity', { class: 'r-left', 'gltf-model': '#arm-model', 'tint-model': '', scale: '-0.015 0.015 0.015' }, g);
+          el('a-entity', { class: 'r-right', 'gltf-model': '#arm-model', 'tint-model': '', scale: '0.015 0.015 0.015' }, g);
           window.remoteAvatars[conn.peer] = g;
         }
         const av = window.remoteAvatars[conn.peer];
         if (d.color) av.querySelectorAll('[tint-model]').forEach(n => n.setAttribute('tint-model', 'color', d.color));
         av.querySelector('.r-head').object3D.position.copy(d.headPos);
         av.querySelector('.r-head').object3D.rotation.set(d.headRot.x, d.headRot.y, d.headRot.z);
-        av.querySelector('.r-torso').object3D.position.set(d.headPos.x, d.headPos.y - 0.45, d.headPos.z);
+        av.querySelector('.r-torso').object3D.position.set(d.headPos.x, d.headPos.y - 0.55, d.headPos.z);
         av.querySelector('.r-left').object3D.position.copy(d.leftPos);
         av.querySelector('.r-right').object3D.position.copy(d.rightPos);
       });
@@ -104,7 +105,14 @@
     Promise.all([loadScript(aframeUrl), loadScript(peerUrl)]).then(() => {
       AFRAME.registerComponent('tint-model', {
         schema: { color: { type: 'color', default: '#d4a373' } },
-        init: function () { this.el.addEventListener('model-loaded', () => this.applyColor()); },
+        init: function () {
+          this.el.addEventListener('model-loaded', () => {
+            const mesh = this.el.getObject3D('mesh');
+            const box = new THREE.Box3().setFromObject(mesh);
+            mesh.position.sub(box.getCenter(new THREE.Vector3()));
+            this.applyColor();
+          });
+        },
         update: function () { this.applyColor(); },
         applyColor: function () {
           const mesh = this.el.getObject3D('mesh');
@@ -161,8 +169,16 @@
           let chase = (buffed && window.bloodScentPos) ? window.bloodScentPos : this.tgt;
           this.dir.subVectors(chase, this.pos); this.dir.y = 0;
           let dist = this.dir.length(); this.dir.normalize();
-          if (dist > 1.1) { this.el.object3D.position.addScaledVector(this.dir, speed * dt); this.el.object3D.lookAt(chase.x, this.pos.y, chase.z); }
-          else if (chase === this.tgt) { dropBlood(this.pos.x, this.pos.z); document.querySelector('#rig').object3D.position.set(0, 0, 18); this.el.object3D.position.set(0, 0, -18); }
+          if (dist > 1.1) {
+            this.el.object3D.position.addScaledVector(this.dir, speed * dt);
+            this.el.object3D.lookAt(chase.x, this.pos.y, chase.z);
+            const stride = Math.sin(t * (buffed ? 0.015 : 0.007)) * 0.55;
+            if (leftLeg && rightLeg) { leftLeg.object3D.rotation.x = stride; rightLeg.object3D.rotation.x = -stride; }
+          } else if (chase === this.tgt) {
+            dropBlood(this.pos.x, this.pos.z);
+            document.querySelector('#rig').object3D.position.set(0, 0, 18);
+            this.el.object3D.position.set(0, 0, -18);
+          }
         }
       });
 
@@ -171,6 +187,7 @@
       el('a-asset-item', { id: 'head-model', src: 'head.glb' }, assets);
       el('a-asset-item', { id: 'torso-model', src: 'torso.glb' }, assets);
       el('a-asset-item', { id: 'arm-model', src: 'arm.glb' }, assets);
+      el('a-asset-item', { id: 're-head', src: 'REhead.glb' }, assets);
 
       el('a-light', { type: 'ambient', color: '#6b4432', intensity: '0.7' }, scene);
       el('a-light', { type: 'point', color: '#ff9d47', intensity: '1.6', position: '-6 4 6', distance: '18' }, scene);
@@ -178,24 +195,29 @@
 
       const rig = el('a-entity', { id: 'rig', position: '0 0 16', 'gorilla-rig': '' }, scene);
       const cam = el('a-camera', { id: 'player-cam', position: '0 1.6 0', 'wasd-controls': 'acceleration: 25', 'look-controls': '' }, rig);
-      el('a-entity', { class: 'local-tint', 'gltf-model': '#torso-model', 'tint-model': '', position: '0 -0.45 0.1', scale: '0.01 0.01 0.01' }, cam);
+      el('a-entity', { class: 'local-tint', 'gltf-model': '#torso-model', 'tint-model': '', position: '0 -0.55 -0.05', scale: '0.015 0.015 0.015' }, cam);
 
       const leftHand = el('a-entity', { id: 'left-hand', 'oculus-touch-controls': 'hand: left', 'hand-tracking-controls': 'hand: left' }, rig);
-      el('a-entity', { class: 'local-tint', 'gltf-model': '#arm-model', 'tint-model': '', scale: '-0.01 0.01 0.01' }, leftHand);
+      el('a-entity', { class: 'local-tint', 'gltf-model': '#arm-model', 'tint-model': '', scale: '-0.015 0.015 0.015' }, leftHand);
 
       const rightHand = el('a-entity', { id: 'right-hand', 'oculus-touch-controls': 'hand: right', 'hand-tracking-controls': 'hand: right' }, rig);
-      el('a-entity', { class: 'local-tint', 'gltf-model': '#arm-model', 'tint-model': '', scale: '0.01 0.01 0.01' }, rightHand);
+      el('a-entity', { class: 'local-tint', 'gltf-model': '#arm-model', 'tint-model': '', scale: '0.015 0.015 0.015' }, rightHand);
       el('a-light', { type: 'spot', color: '#fff2cc', intensity: '3', distance: '22', angle: '35', penumbra: '0.4' }, rightHand);
       rightHand.addEventListener('triggerdown', () => dropBlood(rig.object3D.position.x, rig.object3D.position.z));
 
       const monster = el('a-entity', { id: 'monster', position: '0 0 -16', 'rhinestone-eyes': '' }, scene);
-      el('a-cylinder', { color: '#1e1c1a', radius: '0.32', height: '1.35', position: '0 1.25 0.08', rotation: '16 0 0' }, monster);
-      el('a-sphere', { color: '#24211f', scale: '0.62 0.42 0.52', position: '0 2.08 0.35' }, monster);
-      el('a-sphere', { color: '#0a0a0a', metalness: '0.95', roughness: '0.05', radius: '0.09', position: '-0.22 2.12 0.85' }, monster);
-      el('a-sphere', { color: '#0a0a0a', metalness: '0.95', roughness: '0.05', radius: '0.09', position: '0.22 2.12 0.85' }, monster);
-      el('a-box', { color: '#080808', width: '0.65', height: '0.08', depth: '0.1', position: '0 1.92 0.84' }, monster);
-      el('a-box', { color: '#262321', width: '0.22', height: '1.7', depth: '0.22', position: '-0.55 1.1 0.25', rotation: '15 0 -8' }, monster);
-      el('a-box', { color: '#262321', width: '0.22', height: '1.7', depth: '0.22', position: '0.55 1.1 0.25', rotation: '15 0 8' }, monster);
+      el('a-cylinder', { color: '#1e1c1a', radius: '0.32', height: '1.35', position: '0 1.45 0.08', rotation: '16 0 0' }, monster);
+      const mHead = el('a-entity', { 'gltf-model': '#re-head', position: '0 2.3 0.35', scale: '0.015 0.015 0.015' }, monster);
+      mHead.addEventListener('model-loaded', () => {
+        const mesh = mHead.getObject3D('mesh');
+        const box = new THREE.Box3().setFromObject(mesh);
+        mesh.position.sub(box.getCenter(new THREE.Vector3()));
+        mesh.traverse(n => { if (n.isMesh && n.material) { n.material.color.set('#1f1c1a'); n.material.metalness = 0.4; } });
+      });
+      el('a-box', { color: '#262321', width: '0.22', height: '1.7', depth: '0.22', position: '-0.55 1.3 0.25', rotation: '15 0 -8' }, monster);
+      el('a-box', { color: '#262321', width: '0.22', height: '1.7', depth: '0.22', position: '0.55 1.3 0.25', rotation: '15 0 8' }, monster);
+      leftLeg = el('a-box', { color: '#1a1817', width: '0.2', height: '0.85', depth: '0.22', position: '-0.18 0.42 0' }, monster);
+      rightLeg = el('a-box', { color: '#1a1817', width: '0.2', height: '0.85', depth: '0.22', position: '0.18 0.42 0' }, monster);
 
       el('a-box', { position: '0 3.2 22', width: '6', height: '1.2', depth: '0.3', color: '#2b170e' }, scene);
       el('a-text', { value: 'JAMONCILLOS VR', position: '0 3.2 21.8', rotation: '0 180 0', align: 'center', color: '#ff9d47', width: '10' }, scene);
@@ -207,10 +229,15 @@
       el('a-box', { position: '25 3 0', width: '1', height: '6', depth: '50', color: '#3d1e10' }, scene);
 
       el('a-box', { class: 'climbable', position: '-8 3 4', width: '4', height: '6', depth: '6', color: '#9c5a3c' }, scene);
+      el('a-box', { position: '-8 6.1 4', width: '4.4', height: '0.3', depth: '6.4', color: '#3d1e10' }, scene);
+      el('a-box', { position: '-5.98 3.2 4', width: '0.1', height: '1.4', depth: '1.8', color: '#ffaa44', emissive: '#ff8822', 'emissive-intensity': '0.6' }, scene);
       el('a-box', { class: 'climbable', position: '8 3 2', width: '4', height: '6', depth: '6', color: '#8a4b30' }, scene);
       el('a-box', { class: 'climbable', position: '-9 3 -9', width: '5', height: '6', depth: '5', color: '#7d4329' }, scene);
       el('a-box', { class: 'climbable', position: '8 3 -10', width: '4', height: '6', depth: '6', color: '#9c5a3c' }, scene);
+
       el('a-cylinder', { class: 'climbable', position: '-3 1.8 -3', radius: '0.25', height: '3.6', color: '#2d5a27' }, scene);
+      el('a-cylinder', { position: '-3.45 2.1 -3', radius: '0.14', height: '1.1', rotation: '0 0 25', color: '#2d5a27' }, scene);
+      el('a-cylinder', { position: '-2.55 2.4 -3', radius: '0.14', height: '1.0', rotation: '0 0 -25', color: '#2d5a27' }, scene);
       el('a-cylinder', { class: 'climbable', position: '4 2.0 8', radius: '0.25', height: '4.0', color: '#2d5a27' }, scene);
       el('a-cylinder', { position: '-9 0.25 -13', rotation: '0 0 90', radius: '0.18', height: '0.45', color: '#c68642' }, scene);
 
