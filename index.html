@@ -3,9 +3,8 @@
 <head>
   <meta charset="utf-8">
   <title>Rhinestone Eyes - JamoncillosVR</title>
-  <script src="https://aframe.io"></script>
-  <script src="https://unpkg.com"></script>
   <style>
+    body { margin: 0; overflow: hidden; background: #140b07; }
     #ui-overlay {
       position: fixed; top: 15px; left: 15px; z-index: 999;
       background: rgba(20, 12, 8, 0.9); color: #f5d6b8;
@@ -16,130 +15,66 @@
     button { background: #b84a1e; color: white; font-weight: bold; cursor: pointer; }
   </style>
   <script>
+    function loadScript(u) {
+      return new Promise((res, rej) => {
+        const s = document.createElement('script');
+        s.src = u; s.onload = res; s.onerror = rej;
+        document.head.appendChild(s);
+      });
+    }
+    const aframeUrl = 'https:/' + '/aframe.io' + '/releases/1.6.0/aframe.min.js';
+    const peerUrl = 'https:/' + '/unpkg.com' + '/peerjs@1.5.4/dist/peerjs.min.js';
+
     window.myColor = '#d4a373';
     window.bloodScentPos = null;
     window.bloodTimer = 0;
+    window.peer = null;
+    window.connections = [];
+    window.remoteAvatars = {};
 
-    AFRAME.registerComponent('tint-model', {
-      schema: { color: { type: 'color', default: '#d4a373' } },
-      init: function () { this.el.addEventListener('model-loaded', () => this.applyColor()); },
-      update: function () { this.applyColor(); },
-      applyColor: function () {
-        const mesh = this.el.getObject3D('mesh');
-        if (!mesh) return;
-        mesh.traverse(n => { if (n.isMesh && n.material) { n.material = n.material.clone(); n.material.color.set(this.data.color); } });
-      }
-    });
-
-    AFRAME.registerComponent('gorilla-rig', {
-      schema: { pushForce: { type: 'number', default: 1.45 }, gravity: { type: 'number', default: -16.0 } },
-      init: function () {
-        this.velocity = new THREE.Vector3();
-        this.leftHand = document.querySelector('#left-hand');
-        this.rightHand = document.querySelector('#right-hand');
-        this.prevLeft = new THREE.Vector3();
-        this.prevRight = new THREE.Vector3();
-        this.leftWorld = new THREE.Vector3();
-        this.rightWorld = new THREE.Vector3();
-        this.initialized = false;
-      },
-      tick: function (time, delta) {
-        let dt = Math.min(delta / 1000, 0.05);
-        if (!this.leftHand || !this.rightHand) return;
-        this.leftHand.object3D.getWorldPosition(this.leftWorld);
-        this.rightHand.object3D.getWorldPosition(this.rightWorld);
-        if (!this.initialized) { this.prevLeft.copy(this.leftWorld); this.prevRight.copy(this.rightWorld); this.initialized = true; return; }
-        let lTouch = this.leftWorld.y <= 0.18 || this.checkWall(this.leftWorld);
-        let rTouch = this.rightWorld.y <= 0.18 || this.checkWall(this.rightWorld);
-        if (lTouch) {
-          let d = new THREE.Vector3().subVectors(this.leftWorld, this.prevLeft);
-          this.velocity.x -= (d.x / dt) * 0.25 * this.data.pushForce;
-          this.velocity.z -= (d.z / dt) * 0.25 * this.data.pushForce;
-          if (d.y < -0.005) this.velocity.y = Math.max(this.velocity.y, (-d.y / dt) * 0.65 * this.data.pushForce);
-        }
-        if (rTouch) {
-          let d = new THREE.Vector3().subVectors(this.rightWorld, this.prevRight);
-          this.velocity.x -= (d.x / dt) * 0.25 * this.data.pushForce;
-          this.velocity.z -= (d.z / dt) * 0.25 * this.data.pushForce;
-          if (d.y < -0.005) this.velocity.y = Math.max(this.velocity.y, (-d.y / dt) * 0.65 * this.data.pushForce);
-        }
-        this.velocity.y += this.data.gravity * dt;
-        this.velocity.x *= 0.94; this.velocity.z *= 0.94;
-        let pos = this.el.object3D.position;
-        pos.addScaledVector(this.velocity, dt);
-        if (pos.y <= 0) { pos.y = 0; this.velocity.y = 0; }
-        pos.x = THREE.MathUtils.clamp(pos.x, -23, 23);
-        pos.z = THREE.MathUtils.clamp(pos.z, -23, 23);
-        this.prevLeft.copy(this.leftWorld); this.prevRight.copy(this.rightWorld);
-      },
-      checkWall: function (h) {
-        if (Math.abs(h.x) > 23.5 || Math.abs(h.z) > 23.5) return true;
-        for (let s of document.querySelectorAll('.climbable')) {
-          let p = s.object3D.position;
-          if (Math.abs(h.x - p.x) < 2.2 && Math.abs(h.z - p.z) < 2.2 && h.y < 6) return true;
-        }
-        return false;
-      }
-    });
-
+    function el(tag, attrs = {}, parent = null) {
+      const n = document.createElement(tag);
+      for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+      if (parent) parent.appendChild(n);
+      return n;
+    }
     function dropBlood(x, z, broadcast = true) {
+      const scene = document.querySelector('a-scene');
+      if (!scene) return;
       window.bloodScentPos = new THREE.Vector3(x, 0, z);
       window.bloodTimer = 12;
-      let p = document.createElement('a-circle');
-      p.setAttribute('position', `${x} 0.02 ${z}`);
-      p.setAttribute('rotation', '-90 0 0'); p.setAttribute('radius', '0.6'); p.setAttribute('color', '#7a0000');
-      document.querySelector('a-scene').appendChild(p);
+      const p = el('a-circle', { position: `${x} 0.02 ${z}`, rotation: '-90 0 0', radius: '0.6', color: '#7a0000' }, scene);
       setTimeout(() => p.remove(), 12000);
-      if (broadcast && connections.length > 0) connections.forEach(c => { if (c.open) c.send({ type: 'blood', x, z }); });
+      if (broadcast) window.connections.forEach(c => { if (c.open) c.send({ type: 'blood', x, z }); });
     }
-
-    AFRAME.registerComponent('rhinestone-eyes', {
-      init: function () { this.cam = document.querySelector('#player-cam'); this.pos = new THREE.Vector3(); this.target = new THREE.Vector3(); this.dir = new THREE.Vector3(); },
-      tick: function (time, delta) {
-        let dt = Math.min(delta / 1000, 0.05);
-        this.el.object3D.getWorldPosition(this.pos);
-        this.cam.object3D.getWorldPosition(this.target);
-        let buffed = window.bloodTimer > 0;
-        if (buffed) { window.bloodTimer -= dt; this.el.object3D.scale.lerp(new THREE.Vector3(1.55, 1.25, 1.55), 0.08); }
-        else { this.el.object3D.scale.lerp(new THREE.Vector3(0.8, 1.0, 0.8), 0.05); }
-        let speed = buffed ? 4.4 : 2.0;
-        let chase = (buffed && window.bloodScentPos) ? window.bloodScentPos : this.target;
-        this.dir.subVectors(chase, this.pos); this.dir.y = 0;
-        let dist = this.dir.length(); this.dir.normalize();
-        if (dist > 1.1) {
-          this.el.object3D.position.addScaledVector(this.dir, speed * dt);
-          this.el.object3D.lookAt(chase.x, this.pos.y, chase.z);
-        } else if (chase === this.target) {
-          dropBlood(this.pos.x, this.pos.z);
-          document.querySelector('#rig').object3D.position.set(0, 0, 18);
-          this.el.object3D.position.set(0, 0, -18);
-        }
-      }
-    });
-
-    let peer = null, connections = [], remoteAvatars = {};
-    function changeColor(hex) { window.myColor = hex; document.querySelectorAll('.local-tint').forEach(el => el.setAttribute('tint-model', 'color', hex)); }
+    function changeColor(hex) {
+      window.myColor = hex;
+      document.querySelectorAll('.local-tint').forEach(n => n.setAttribute('tint-model', 'color', hex));
+    }
     function startMultiplayer(host) {
-      let code = document.getElementById('room-input').value.trim() || 'jamon1';
-      if (host) { peer = new Peer('rhinestone-' + code); peer.on('open', () => alert('Hosted: ' + code)); peer.on('connection', c => setupConn(c)); }
-      else { peer = new Peer(); peer.on('open', () => setupConn(peer.connect('rhinestone-' + code))); }
+      const code = document.getElementById('room-input').value.trim() || 'jamon1';
+      window.peer = host ? new Peer('rhinestone-' + code) : new Peer();
+      window.peer.on('open', () => {
+        if (host) alert('Room Hosted! Code: ' + code);
+        else setupConn(window.peer.connect('rhinestone-' + code));
+      });
+      if (host) window.peer.on('connection', c => setupConn(c));
     }
     function setupConn(conn) {
-      connections.push(conn);
+      window.connections.push(conn);
       conn.on('data', d => {
-        if (d.type === 'blood') { dropBlood(d.x, d.z, false); return; }
-        if (!remoteAvatars[conn.peer]) {
-          let g = document.createElement('a-entity');
-          g.innerHTML =
-            '' +
-            '' +
-            '' +
-            '';
-          document.querySelector('a-scene').appendChild(g);
-          remoteAvatars[conn.peer] = g;
+        if (d.type === 'blood') return dropBlood(d.x, d.z, false);
+        const scene = document.querySelector('a-scene');
+        if (!window.remoteAvatars[conn.peer]) {
+          const g = el('a-entity', {}, scene);
+          el('a-entity', { class: 'r-head', 'gltf-model': '#head-model', 'tint-model': '', scale: '0.01 0.01 0.01' }, g);
+          el('a-entity', { class: 'r-torso', 'gltf-model': '#torso-model', 'tint-model': '', scale: '0.01 0.01 0.01' }, g);
+          el('a-entity', { class: 'r-left', 'gltf-model': '#arm-model', 'tint-model': '', scale: '-0.01 0.01 0.01' }, g);
+          el('a-entity', { class: 'r-right', 'gltf-model': '#arm-model', 'tint-model': '', scale: '0.01 0.01 0.01' }, g);
+          window.remoteAvatars[conn.peer] = g;
         }
-        let av = remoteAvatars[conn.peer];
-        if (d.color) av.querySelectorAll('[tint-model]').forEach(el => el.setAttribute('tint-model', 'color', d.color));
+        const av = window.remoteAvatars[conn.peer];
+        if (d.color) av.querySelectorAll('[tint-model]').forEach(n => n.setAttribute('tint-model', 'color', d.color));
         av.querySelector('.r-head').object3D.position.copy(d.headPos);
         av.querySelector('.r-head').object3D.rotation.set(d.headRot.x, d.headRot.y, d.headRot.z);
         av.querySelector('.r-torso').object3D.position.set(d.headPos.x, d.headPos.y - 0.45, d.headPos.z);
@@ -147,16 +82,6 @@
         av.querySelector('.r-right').object3D.position.copy(d.rightPos);
       });
     }
-    setInterval(() => {
-      if (!connections.length) return;
-      let headPos = new THREE.Vector3(), leftPos = new THREE.Vector3(), rightPos = new THREE.Vector3();
-      let cam = document.querySelector('#player-cam');
-      cam.object3D.getWorldPosition(headPos);
-      document.querySelector('#left-hand').object3D.getWorldPosition(leftPos);
-      document.querySelector('#right-hand').object3D.getWorldPosition(rightPos);
-      connections.forEach(c => { if (c.open) c.send({ type: 'pose', color: window.myColor, headPos, headRot: cam.object3D.rotation, leftPos, rightPos }); });
-    }, 50);
-    window.addEventListener('keydown', e => { if (e.key === 'b' || e.key === 'B') { let p = document.querySelector('#rig').object3D.position; dropBlood(p.x, p.z); } });
   </script>
 </head>
 <body>
@@ -175,59 +100,130 @@
     <button onclick="startMultiplayer(false)">Join</button><br>
     <small>Press <b>B</b> (or Right Trigger) to drop blood bait!</small>
   </div>
+  <script>
+    Promise.all([loadScript(aframeUrl), loadScript(peerUrl)]).then(() => {
+      AFRAME.registerComponent('tint-model', {
+        schema: { color: { type: 'color', default: '#d4a373' } },
+        init: function () { this.el.addEventListener('model-loaded', () => this.applyColor()); },
+        update: function () { this.applyColor(); },
+        applyColor: function () {
+          const mesh = this.el.getObject3D('mesh');
+          if (!mesh) return;
+          mesh.traverse(n => { if (n.isMesh && n.material) { n.material = n.material.clone(); n.material.color.set(this.data.color); } });
+        }
+      });
 
-  <a-scene background="color: #140b07" fog="type: exponential; color: #1a0d08; density: 0.065">
-    <a-assets>
-      <a-asset-item id="head-model" src="head.glb"></a-asset-item>
-      <a-asset-item id="torso-model" src="torso.glb"></a-asset-item>
-      <a-asset-item id="arm-model" src="arm.glb"></a-asset-item>
-    </a-assets>
+      AFRAME.registerComponent('gorilla-rig', {
+        schema: { pushForce: { type: 'number', default: 1.45 }, gravity: { type: 'number', default: -16.0 } },
+        init: function () {
+          this.vel = new THREE.Vector3(); this.lH = document.querySelector('#left-hand'); this.rH = document.querySelector('#right-hand');
+          this.pL = new THREE.Vector3(); this.pR = new THREE.Vector3(); this.wL = new THREE.Vector3(); this.wR = new THREE.Vector3(); this.ok = false;
+        },
+        tick: function (t, delta) {
+          let dt = Math.min(delta / 1000, 0.05);
+          if (!this.lH || !this.rH) return;
+          this.lH.object3D.getWorldPosition(this.wL); this.rH.object3D.getWorldPosition(this.wR);
+          if (!this.ok) { this.pL.copy(this.wL); this.pR.copy(this.wR); this.ok = true; return; }
+          if (this.wL.y <= 0.18 || this.hit(this.wL)) {
+            let d = new THREE.Vector3().subVectors(this.wL, this.pL);
+            this.vel.x -= (d.x / dt) * 0.25 * this.data.pushForce; this.vel.z -= (d.z / dt) * 0.25 * this.data.pushForce;
+            if (d.y < -0.005) this.vel.y = Math.max(this.vel.y, (-d.y / dt) * 0.65 * this.data.pushForce);
+          }
+          if (this.wR.y <= 0.18 || this.hit(this.wR)) {
+            let d = new THREE.Vector3().subVectors(this.wR, this.pR);
+            this.vel.x -= (d.x / dt) * 0.25 * this.data.pushForce; this.vel.z -= (d.z / dt) * 0.25 * this.data.pushForce;
+            if (d.y < -0.005) this.vel.y = Math.max(this.vel.y, (-d.y / dt) * 0.65 * this.data.pushForce);
+          }
+          this.vel.y += this.data.gravity * dt; this.vel.x *= 0.94; this.vel.z *= 0.94;
+          let pos = this.el.object3D.position; pos.addScaledVector(this.vel, dt);
+          if (pos.y <= 0) { pos.y = 0; this.vel.y = 0; }
+          pos.x = THREE.MathUtils.clamp(pos.x, -23, 23); pos.z = THREE.MathUtils.clamp(pos.z, -23, 23);
+          this.pL.copy(this.wL); this.pR.copy(this.wR);
+        },
+        hit: function (h) {
+          if (Math.abs(h.x) > 23.5 || Math.abs(h.z) > 23.5) return true;
+          for (let s of document.querySelectorAll('.climbable')) {
+            let p = s.object3D.position;
+            if (Math.abs(h.x - p.x) < 2.2 && Math.abs(h.z - p.z) < 2.2 && h.y < 6) return true;
+          }
+          return false;
+        }
+      });
+      AFRAME.registerComponent('rhinestone-eyes', {
+        init: function () { this.cam = document.querySelector('#player-cam'); this.pos = new THREE.Vector3(); this.tgt = new THREE.Vector3(); this.dir = new THREE.Vector3(); },
+        tick: function (t, delta) {
+          let dt = Math.min(delta / 1000, 0.05);
+          this.el.object3D.getWorldPosition(this.pos); this.cam.object3D.getWorldPosition(this.tgt);
+          let buffed = window.bloodTimer > 0;
+          if (buffed) { window.bloodTimer -= dt; this.el.object3D.scale.lerp(new THREE.Vector3(1.55, 1.25, 1.55), 0.08); }
+          else { this.el.object3D.scale.lerp(new THREE.Vector3(0.8, 1.0, 0.8), 0.05); }
+          let speed = buffed ? 4.4 : 2.0;
+          let chase = (buffed && window.bloodScentPos) ? window.bloodScentPos : this.tgt;
+          this.dir.subVectors(chase, this.pos); this.dir.y = 0;
+          let dist = this.dir.length(); this.dir.normalize();
+          if (dist > 1.1) { this.el.object3D.position.addScaledVector(this.dir, speed * dt); this.el.object3D.lookAt(chase.x, this.pos.y, chase.z); }
+          else if (chase === this.tgt) { dropBlood(this.pos.x, this.pos.z); document.querySelector('#rig').object3D.position.set(0, 0, 18); this.el.object3D.position.set(0, 0, -18); }
+        }
+      });
 
-    <a-light type="ambient" color="#6b4432" intensity="0.7"></a-light>
-    <a-light type="point" color="#ff9d47" intensity="1.6" position="-6 4 6" distance="18"></a-light>
-    <a-light type="point" color="#ff9d47" intensity="1.6" position="6 4 -8" distance="18"></a-light>
+      const scene = el('a-scene', { background: 'color: #140b07', fog: 'type: exponential; color: #1a0d08; density: 0.065' }, document.body);
+      const assets = el('a-assets', {}, scene);
+      el('a-asset-item', { id: 'head-model', src: 'head.glb' }, assets);
+      el('a-asset-item', { id: 'torso-model', src: 'torso.glb' }, assets);
+      el('a-asset-item', { id: 'arm-model', src: 'arm.glb' }, assets);
 
-    
-      <a-camera id="player-cam" position="0 1.6 0" wasd-controls="acceleration: 25" look-controls>
-        
-      </a-camera>
+      el('a-light', { type: 'ambient', color: '#6b4432', intensity: '0.7' }, scene);
+      el('a-light', { type: 'point', color: '#ff9d47', intensity: '1.6', position: '-6 4 6', distance: '18' }, scene);
+      el('a-light', { type: 'point', color: '#ff9d47', intensity: '1.6', position: '6 4 -8', distance: '18' }, scene);
 
-      
-        
-      
+      const rig = el('a-entity', { id: 'rig', position: '0 0 16', 'gorilla-rig': '' }, scene);
+      const cam = el('a-camera', { id: 'player-cam', position: '0 1.6 0', 'wasd-controls': 'acceleration: 25', 'look-controls': '' }, rig);
+      el('a-entity', { class: 'local-tint', 'gltf-model': '#torso-model', 'tint-model': '', position: '0 -0.45 0.1', scale: '0.01 0.01 0.01' }, cam);
 
-      
-        
-        <a-light type="spot" color="#fff2cc" intensity="3" distance="22" angle="35" penumbra="0.4"></a-light>
-      
-    
+      const leftHand = el('a-entity', { id: 'left-hand', 'oculus-touch-controls': 'hand: left', 'hand-tracking-controls': 'hand: left' }, rig);
+      el('a-entity', { class: 'local-tint', 'gltf-model': '#arm-model', 'tint-model': '', scale: '-0.01 0.01 0.01' }, leftHand);
 
-    
-      <a-cylinder color="#1e1c1a" radius="0.32" height="1.35" position="0 1.25 0.08" rotation="16 0 0"></a-cylinder>
-      <a-sphere color="#24211f" scale="0.62 0.42 0.52" position="0 2.08 0.35"></a-sphere>
-      <a-sphere color="#0a0a0a" metalness="0.95" roughness="0.05" radius="0.09" position="-0.22 2.12 0.85"></a-sphere>
-      <a-sphere color="#0a0a0a" metalness="0.95" roughness="0.05" radius="0.09" position="0.22 2.12 0.85"></a-sphere>
-      <a-box color="#080808" width="0.65" height="0.08" depth="0.1" position="0 1.92 0.84"></a-box>
-      <a-box color="#262321" width="0.22" height="1.7" depth="0.22" position="-0.55 1.1 0.25" rotation="15 0 -8"></a-box>
-      <a-box color="#262321" width="0.22" height="1.7" depth="0.22" position="0.55 1.1 0.25" rotation="15 0 8"></a-box>
-    
+      const rightHand = el('a-entity', { id: 'right-hand', 'oculus-touch-controls': 'hand: right', 'hand-tracking-controls': 'hand: right' }, rig);
+      el('a-entity', { class: 'local-tint', 'gltf-model': '#arm-model', 'tint-model': '', scale: '0.01 0.01 0.01' }, rightHand);
+      el('a-light', { type: 'spot', color: '#fff2cc', intensity: '3', distance: '22', angle: '35', penumbra: '0.4' }, rightHand);
+      rightHand.addEventListener('triggerdown', () => dropBlood(rig.object3D.position.x, rig.object3D.position.z));
 
-    <a-plane rotation="-90 0 0" width="50" height="50" color="#5c321e" roughness="1"></a-plane>
-    <a-box position="0 3 -25" width="50" height="6" depth="1" color="#3d1e10"></a-box>
-    <a-box position="0 3 25" width="50" height="6" depth="1" color="#3d1e10"></a-box>
-    <a-box position="-25 3 0" width="1" height="6" depth="50" color="#3d1e10"></a-box>
-    <a-box position="25 3 0" width="1" height="6" depth="50" color="#3d1e10"></a-box>
+      const monster = el('a-entity', { id: 'monster', position: '0 0 -16', 'rhinestone-eyes': '' }, scene);
+      el('a-cylinder', { color: '#1e1c1a', radius: '0.32', height: '1.35', position: '0 1.25 0.08', rotation: '16 0 0' }, monster);
+      el('a-sphere', { color: '#24211f', scale: '0.62 0.42 0.52', position: '0 2.08 0.35' }, monster);
+      el('a-sphere', { color: '#0a0a0a', metalness: '0.95', roughness: '0.05', radius: '0.09', position: '-0.22 2.12 0.85' }, monster);
+      el('a-sphere', { color: '#0a0a0a', metalness: '0.95', roughness: '0.05', radius: '0.09', position: '0.22 2.12 0.85' }, monster);
+      el('a-box', { color: '#080808', width: '0.65', height: '0.08', depth: '0.1', position: '0 1.92 0.84' }, monster);
+      el('a-box', { color: '#262321', width: '0.22', height: '1.7', depth: '0.22', position: '-0.55 1.1 0.25', rotation: '15 0 -8' }, monster);
+      el('a-box', { color: '#262321', width: '0.22', height: '1.7', depth: '0.22', position: '0.55 1.1 0.25', rotation: '15 0 8' }, monster);
 
-    <a-box position="0 3.2 22" width="6" height="1.2" depth="0.3" color="#2b170e"></a-box>
-    <a-text value="JAMONCILLOS VR" position="0 3.2 21.8" rotation="0 180 0" align="center" color="#ff9d47" width="10"></a-text>
+      el('a-box', { position: '0 3.2 22', width: '6', height: '1.2', depth: '0.3', color: '#2b170e' }, scene);
+      el('a-text', { value: 'JAMONCILLOS VR', position: '0 3.2 21.8', rotation: '0 180 0', align: 'center', color: '#ff9d47', width: '10' }, scene);
 
-    <a-box class="climbable" position="-8 3 4" width="4" height="6" depth="6" color="#9c5a3c"></a-box>
-    <a-box class="climbable" position="8 3 2" width="4" height="6" depth="6" color="#8a4b30"></a-box>
-    <a-box class="climbable" position="-9 3 -9" width="5" height="6" depth="5" color="#7d4329"></a-box>
-    <a-box class="climbable" position="8 3 -10" width="4" height="6" depth="6" color="#9c5a3c"></a-box>
-    <a-cylinder class="climbable" position="-3 1.8 -3" radius="0.25" height="3.6" color="#2d5a27"></a-cylinder>
-    <a-cylinder class="climbable" position="4 2.0 8" radius="0.25" height="4.0" color="#2d5a27"></a-cylinder>
-    <a-cylinder position="-9 0.25 -13" rotation="0 0 90" radius="0.18" height="0.45" color="#c68642"></a-cylinder>
-  </a-scene>
+      el('a-plane', { rotation: '-90 0 0', width: '50', height: '50', color: '#5c321e', roughness: '1' }, scene);
+      el('a-box', { position: '0 3 -25', width: '50', height: '6', depth: '1', color: '#3d1e10' }, scene);
+      el('a-box', { position: '0 3 25', width: '50', height: '6', depth: '1', color: '#3d1e10' }, scene);
+      el('a-box', { position: '-25 3 0', width: '1', height: '6', depth: '50', color: '#3d1e10' }, scene);
+      el('a-box', { position: '25 3 0', width: '1', height: '6', depth: '50', color: '#3d1e10' }, scene);
+
+      el('a-box', { class: 'climbable', position: '-8 3 4', width: '4', height: '6', depth: '6', color: '#9c5a3c' }, scene);
+      el('a-box', { class: 'climbable', position: '8 3 2', width: '4', height: '6', depth: '6', color: '#8a4b30' }, scene);
+      el('a-box', { class: 'climbable', position: '-9 3 -9', width: '5', height: '6', depth: '5', color: '#7d4329' }, scene);
+      el('a-box', { class: 'climbable', position: '8 3 -10', width: '4', height: '6', depth: '6', color: '#9c5a3c' }, scene);
+      el('a-cylinder', { class: 'climbable', position: '-3 1.8 -3', radius: '0.25', height: '3.6', color: '#2d5a27' }, scene);
+      el('a-cylinder', { class: 'climbable', position: '4 2.0 8', radius: '0.25', height: '4.0', color: '#2d5a27' }, scene);
+      el('a-cylinder', { position: '-9 0.25 -13', rotation: '0 0 90', radius: '0.18', height: '0.45', color: '#c68642' }, scene);
+
+      setInterval(() => {
+        if (!window.connections.length) return;
+        let headPos = new THREE.Vector3(), leftPos = new THREE.Vector3(), rightPos = new THREE.Vector3();
+        cam.object3D.getWorldPosition(headPos); leftHand.object3D.getWorldPosition(leftPos); rightHand.object3D.getWorldPosition(rightPos);
+        const pkt = { type: 'pose', color: window.myColor, headPos, headRot: cam.object3D.rotation, leftPos, rightPos };
+        window.connections.forEach(c => { if (c.open) c.send(pkt); });
+      }, 50);
+
+      window.addEventListener('keydown', e => { if (e.key === 'b' || e.key === 'B') dropBlood(rig.object3D.position.x, rig.object3D.position.z); });
+    });
+  </script>
 </body>
 </html>
