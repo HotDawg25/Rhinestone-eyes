@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Rhinestone Eyes - Arizona VR Horror</title>
+  <script src="https://aframe.io"></script>
+  <script src="https://unpkg.com"></script>
+
+  <style>
+    #ui-overlay {
+      position: fixed; top: 15px; left: 15px; z-index: 999;
+      background: rgba(20, 12, 8, 0.85); color: #f5d6b8;
+      padding: 12px 16px; border-radius: 8px; font-family: sans-serif;
+      border: 1px solid #8c4a27;
+    }
+    input, button {
+      padding: 6px 10px; margin-top: 6px; border-radius: 4px; border: none;
+    }
+    button { background: #b84a1e; color: white; font-weight: bold; cursor: pointer; }
+  </style>
+
+  <script>
+    // 1. GORILLA-STYLE HAND LOCOMOTION
+    AFRAME.registerComponent('gorilla-rig', {
+      schema: {
+        pushForce: { type: 'number', default: 1.45 },
+        gravity: { type: 'number', default: -16.0 }
+      },
+      init: function () {
+        this.velocity = new THREE.Vector3();
+        this.leftHand = document.querySelector('#left-hand');
+        this.rightHand = document.querySelector('#right-hand');
+        this.prevLeft = new THREE.Vector3();
+        this.prevRight = new THREE.Vector3();
+        this.leftWorld = new THREE.Vector3();
+        this.rightWorld = new THREE.Vector3();
+        this.initialized = false;
+      },
+      tick: function (time, delta) {
+        let dt = Math.min(delta / 1000, 0.05);
+        if (!this.leftHand || !this.rightHand) return;
+
+        this.leftHand.object3D.getWorldPosition(this.leftWorld);
+        this.rightHand.object3D.getWorldPosition(this.rightWorld);
+
+        if (!this.initialized) {
+          this.prevLeft.copy(this.leftWorld);
+          this.prevRight.copy(this.rightWorld);
+          this.initialized = true;
+          return;
+        }
+
+        let leftTouch = this.leftWorld.y <= 0.18 || this.checkWall(this.leftWorld);
+        let rightTouch = this.rightWorld.y <= 0.18 || this.checkWall(this.rightWorld);
+
+        if (leftTouch) {
+          let d = new THREE.Vector3().subVectors(this.leftWorld, this.prevLeft);
+          this.velocity.x -= (d.x / dt) * 0.25 * this.data.pushForce;
+          this.velocity.z -= (d.z / dt) * 0.25 * this.data.pushForce;
+          if (d.y < -0.005) this.velocity.y = Math.max(this.velocity.y, (-d.y / dt) * 0.65 * this.data.pushForce);
+        }
+        if (rightTouch) {
+          let d = new THREE.Vector3().subVectors(this.rightWorld, this.prevRight);
+          this.velocity.x -= (d.x / dt) * 0.25 * this.data.pushForce;
+          this.velocity.z -= (d.z / dt) * 0.25 * this.data.pushForce;
+          if (d.y < -0.005) this.velocity.y = Math.max(this.velocity.y, (-d.y / dt) * 0.65 * this.data.pushForce);
+        }
+
+        this.velocity.y += this.data.gravity * dt;
+        this.velocity.x *= 0.94;
+        this.velocity.z *= 0.94;
+
+        let pos = this.el.object3D.position;
+        pos.addScaledVector(this.velocity, dt);
+        if (pos.y <= 0) { pos.y = 0; this.velocity.y = 0; }
+        pos.x = THREE.MathUtils.clamp(pos.x, -23, 23);
+        pos.z = THREE.MathUtils.clamp(pos.z, -23, 23);
+
+        this.prevLeft.copy(this.leftWorld);
+        this.prevRight.copy(this.rightWorld);
+      },
+      checkWall: function (handPos) {
+        if (Math.abs(handPos.x) > 23.5 || Math.abs(handPos.z) > 23.5) return true;
+        let solids = document.querySelectorAll('.climbable');
+        for (let s of solids) {
+          let p = s.object3D.position;
+          if (Math.abs(handPos.x - p.x) < 2.2 && Math.abs(handPos.z - p.z) < 2.2 && handPos.y < 6) return true;
+        }
+        return false;
+      }
+    });
+
+    // 2. RHINESTONE EYES AI (Skinny -> Buff when smelling blood!)
+    window.bloodScentPos = null;
+    window.bloodTimer = 0;
+
+    function dropBlood(x, z) {
+      window.bloodScentPos = new THREE.Vector3(x, 0, z);
+      window.bloodTimer = 12; // Buffed for 12 seconds!
+      let puddle = document.createElement('a-circle');
+      puddle.setAttribute('position', `${x} 0.02 ${z}`);
+      puddle.setAttribute('rotation', '-90 0 0');
+      puddle.setAttribute('radius', '0.6');
+      puddle.setAttribute('color', '#7a0000');
+      document.querySelector('a-scene').appendChild(puddle);
+      setTimeout(() => puddle.remove(), 12000);
+    }
+
+    AFRAME.registerComponent('rhinestone-eyes', {
+      init: function () {
+        this.cam = document.querySelector('#player-cam');
+        this.pos = new THREE.Vector3();
+        this.target = new THREE.Vector3();
+        this.dir = new THREE.Vector3();
+      },
+      tick: function (time, delta) {
+        let dt = Math.min(delta / 1000, 0.05);
+        this.el.object3D.getWorldPosition(this.pos);
+        this.cam.object3D.getWorldPosition(this.target);
+
+        let isBuffed = window.bloodTimer > 0;
+        if (isBuffed) {
+          window.bloodTimer -= dt;
+          // Grow muscular & wide!
+          this.el.object3D.scale.lerp(new THREE.Vector3(1.55, 1.25, 1.55), 0.08);
+        } else {
+          // Return to skinny stalker form
+          this.el.object3D.scale.lerp(new THREE.Vector3(0.8, 1.0, 0.8), 0.05);
+        }
+
+        let speed = isBuffed ? 4.4 : 2.0;
+        let chaseTarget = (isBuffed && window.bloodScentPos) ? window.bloodScentPos : this.target;
+
+        this.dir.subVectors(chaseTarget, this.pos);
+        this.dir.y = 0;
+        let dist = this.dir.length();
+        this.dir.normalize();
+
+        if (dist > 1.1) {
+          this.el.object3D.position.addScaledVector(this.dir, speed * dt);
+          this.el.object3D.lookAt(chaseTarget.x, this.pos.y, chaseTarget.z);
+        } else if (chaseTarget === this.target) {
+          // Caught player! Drop blood & respawn player at motel safe zone
+          dropBlood(this.pos.x, this.pos.z);
+          document.querySelector('#rig').object3D.position.set(0, 0, 18);
+          this.el.object3D.position.set(0, 0, -18);
+        }
+      }
+    });
+
+    // 3. PEERJS MULTIPLAYER SYNC
+    let peer = null;
+    let connections = [];
+    let remoteAvatars = {};
+
+    function startMultiplayer(hostMode) {
+      let code = document.getElementById('room-input').value.trim() || 'az-horror';
+      if (hostMode) {
+        peer = new Peer('rhinestone-' + code);
+        peer.on('open', () => alert('Room Hosted! Share code: ' + code));
+        peer.on('connection', conn => setupConn(conn));
+      } else {
+        peer = new Peer();
+        peer.on('open', () => {
+          let conn = peer.connect('rhinestone-' + code);
+          setupConn(conn);
+        });
+      }
+    }
+
+    function setupConn(conn) {
+      connections.push(conn);
+      conn.on('data', data => {
+        if (!remoteAvatars[conn.peer]) {
+          let scene = document.querySelector('a-scene');
+          let group = document.createElement('a-entity');
+          group.innerHTML = `
+            
+            
+            
+            
+          `;
+          scene.appendChild(group);
+          remoteAvatars[conn.peer] = group;
+        }
+        let av = remoteAvatars[conn.peer];
+        av.querySelector('.r-head').object3D.position.copy(data.headPos);
+        av.querySelector('.r-head').object3D.rotation.set(data.headRot.x, data.headRot.y, data.headRot.z);
+        av.querySelector('.r-torso').object3D.position.set(data.headPos.x, data.headPos.y - 0.45, data.headPos.z);
+        av.querySelector('.r-left').object3D.position.copy(data.leftPos);
+        av.querySelector('.r-right').object3D.position.copy(data.rightPos);
+      });
+    }
+
+    // Send my Tinkercad avatar positions to friends 20x/sec
+    setInterval(() => {
+      if (connections.length === 0) return;
+      let headPos = new THREE.Vector3();
+      let leftPos = new THREE.Vector3();
+      let rightPos = new THREE.Vector3();
+      let cam = document.querySelector('#player-cam');
+      cam.object3D.getWorldPosition(headPos);
+      document.querySelector('#left-hand').object3D.getWorldPosition(leftPos);
+      document.querySelector('#right-hand').object3D.getWorldPosition(rightPos);
+      let packet = { headPos, headRot: cam.object3D.rotation, leftPos, rightPos };
+      connections.forEach(c => { if (c.open) c.send(packet); });
+    }, 50);
+
+    // Drop blood bait on B key or Right Trigger
+    window.addEventListener('keydown', e => {
+      if (e.key === 'b') {
+        let p = document.querySelector('#rig').object3D.position;
+        dropBlood(p.x, p.z);
+      }
+    });
+  </script>
+</head>
+
+<body>
+  <div id="ui-overlay">
+    <strong>RHINESTONE EYES (ARIZONA VR)</strong><br>
+    <input id="room-input" placeholder="Room Code (e.g. az1)" value="az1">
+    <button onclick="startMultiplayer(true)">Host</button>
+    <button onclick="startMultiplayer(false)">Join</button><br>
+    <small>Press <b>B</b> (or Trigger) to drop blood bait!</small>
+  </div>
+
+  <a-scene background="color: #140b07" fog="type: exponential; color: #1a0d08; density: 0.065">
+    <a-assets>
+      <a-asset-item id="head-model" src="head.glb"></a-asset-item>
+      <a-asset-item id="torso-model" src="torso.glb"></a-asset-item>
+      <a-asset-item id="arm-model" src="arm.glb"></a-asset-item>
+    </a-assets>
+
+    <!-- TWILIGHT DESERT LIGHTING -->
+    <a-light type="ambient" color="#6b4432" intensity="0.65"></a-light>
+    <a-light type="point" color="#ff9d47" intensity="1.5" position="-6 4 6" distance="18"></a-light>
+    <a-light type="point" color="#ff9d47" intensity="1.5" position="6 4 -8" distance="18"></a-light>
+
+    <!-- PLAYER RIG WITH TINKERCAD MODELS -->
+    
+      <a-camera id="player-cam" position="0 1.6 0" wasd-controls="acceleration: 25" look-controls>
