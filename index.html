@@ -122,11 +122,89 @@
       });
 
       AFRAME.registerComponent('gorilla-rig', {
-        schema: { pushForce: { type: 'number', default: 1.45 }, gravity: { type: 'number', default: -16.0 } },
+        schema: { pushForce: { type: 'number', default: 1.8 }, gravity: { type: 'number', default: -16.0 } },
         init: function () {
-          this.vel = new THREE.Vector3(); this.lH = document.querySelector('#left-hand'); this.rH = document.querySelector('#right-hand');
-          this.pL = new THREE.Vector3(); this.pR = new THREE.Vector3(); this.wL = new THREE.Vector3(); this.wR = new THREE.Vector3(); this.ok = false;
+          this.vel = new THREE.Vector3();
+          this.lH = document.querySelector('#left-hand');
+          this.rH = document.querySelector('#right-hand');
+          this.cam = document.querySelector('#player-cam');
+          this.pL = new THREE.Vector3();
+          this.pR = new THREE.Vector3();
+          this.wL = new THREE.Vector3();
+          this.wR = new THREE.Vector3();
+          this.stick = new THREE.Vector2();
+          this.ok = false;
+
+          // Left thumbstick fallback movement
+          this.lH.addEventListener('thumbstickmoved', e => {
+            this.stick.set(e.detail.x, e.detail.y);
+          });
         },
+        tick: function (t, delta) {
+          let dt = Math.min(delta / 1000, 0.05);
+          if (!this.lH || !this.rH) return;
+
+          // Use LOCAL hand positions so rig movement doesn't cancel out hand swings!
+          const lPos = this.lH.object3D.position;
+          const rPos = this.rH.object3D.position;
+          this.lH.object3D.getWorldPosition(this.wL);
+          this.rH.object3D.getWorldPosition(this.wR);
+
+          if (!this.ok) {
+            this.pL.copy(lPos);
+            this.pR.copy(rPos);
+            this.ok = true;
+            return;
+          }
+
+          // Increased floor touch height to 0.45m so you don't have to crouch to the floor
+          if (this.wL.y <= 0.45 || this.hit(this.wL)) {
+            let d = new THREE.Vector3().subVectors(lPos, this.pL);
+            this.vel.x -= (d.x / dt) * 0.35 * this.data.pushForce;
+            this.vel.z -= (d.z / dt) * 0.35 * this.data.pushForce;
+            if (d.y < -0.004) this.vel.y = Math.max(this.vel.y, (-d.y / dt) * 0.75 * this.data.pushForce);
+          }
+          if (this.wR.y <= 0.45 || this.hit(this.wR)) {
+            let d = new THREE.Vector3().subVectors(rPos, this.pR);
+            this.vel.x -= (d.x / dt) * 0.35 * this.data.pushForce;
+            this.vel.z -= (d.z / dt) * 0.35 * this.data.pushForce;
+            if (d.y < -0.004) this.vel.y = Math.max(this.vel.y, (-d.y / dt) * 0.75 * this.data.pushForce);
+          }
+
+          // Smooth left thumbstick movement (in case you want to walk/steer easily)
+          if (Math.abs(this.stick.x) > 0.1 || Math.abs(this.stick.y) > 0.1) {
+            const forward = new THREE.Vector3();
+            this.cam.object3D.getWorldDirection(forward);
+            forward.y = 0;
+            forward.normalize();
+            const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), forward).normalize();
+            this.vel.addScaledVector(forward, this.stick.y * 4.5 * dt * 10);
+            this.vel.addScaledVector(right, -this.stick.x * 4.5 * dt * 10);
+          }
+
+          this.vel.y += this.data.gravity * dt;
+          this.vel.x *= 0.90;
+          this.vel.z *= 0.90;
+
+          let pos = this.el.object3D.position;
+          pos.addScaledVector(this.vel, dt);
+          if (pos.y <= 0) { pos.y = 0; this.vel.y = 0; }
+          pos.x = THREE.MathUtils.clamp(pos.x, -23, 23);
+          pos.z = THREE.MathUtils.clamp(pos.z, -23, 23);
+
+          this.pL.copy(lPos);
+          this.pR.copy(rPos);
+        },
+        hit: function (h) {
+          if (Math.abs(h.x) > 23.5 || Math.abs(h.z) > 23.5) return true;
+          for (let s of document.querySelectorAll('.climbable')) {
+            let p = s.object3D.position;
+            if (Math.abs(h.x - p.x) < 2.2 && Math.abs(h.z - p.z) < 2.2 && h.y < 6) return true;
+          }
+          return false;
+        }
+      });
+
         tick: function (t, delta) {
           let dt = Math.min(delta / 1000, 0.05);
           if (!this.lH || !this.rH) return;
