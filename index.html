@@ -262,11 +262,11 @@
       const cam = el('a-camera', { id: 'player-cam', position: '0 1.6 0', 'wasd-controls': 'acceleration: 25', 'look-controls': '' }, rig);
       el('a-entity', { class: 'local-tint', 'gltf-model': '#torso-model', 'tint-model': '', position: '0 -0.55 -0.05', scale: '0.015 0.015 0.015' }, cam);
 
-      const leftHand = el('a-entity', { id: 'left-hand', 'oculus-touch-controls': 'hand: left', 'hand-tracking-controls': 'hand: left' }, rig);
-      el('a-entity', { class: 'local-tint', 'gltf-model': '#arm-model', 'tint-model': '', scale: '-0.015 0.015 0.015' }, leftHand);
+           const leftHand = el('a-entity', { id: 'left-hand', 'oculus-touch-controls': 'hand: left; model: false' }, rig);
+      el('a-entity', { class: 'local-tint', 'gltf-model': '#arm-model', 'tint-model': '', position: '0 0 0.18', rotation: '-90 0 0', scale: '-0.015 0.015 0.015' }, leftHand);
 
-      const rightHand = el('a-entity', { id: 'right-hand', 'oculus-touch-controls': 'hand: right', 'hand-tracking-controls': 'hand: right' }, rig);
-      el('a-entity', { class: 'local-tint', 'gltf-model': '#arm-model', 'tint-model': '', scale: '0.015 0.015 0.015' }, rightHand);
+      const rightHand = el('a-entity', { id: 'right-hand', 'oculus-touch-controls': 'hand: right; model: false' }, rig);
+      el('a-entity', { class: 'local-tint', 'gltf-model': '#arm-model', 'tint-model': '', position: '0 0 0.18', rotation: '-90 0 0', scale: '0.015 0.015 0.015' }, rightHand);
       el('a-light', { type: 'spot', color: '#fff2cc', intensity: '3', distance: '22', angle: '35', penumbra: '0.4' }, rightHand);
       rightHand.addEventListener('triggerdown', () => dropBlood(rig.object3D.position.x, rig.object3D.position.z));
 
