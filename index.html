@@ -34,12 +34,7 @@
     let leftLeg = null, rightLeg = null;
 
     const peerConfig = {
-      config: {
-        iceServers: [
-          { urls: 'stun:https://google.com' },
-          { urls: 'stun:https://google.com' }
-        ]
-      }
+      config: { iceServers: [{ urls: 'stun:stun.l.' + 'google.com:19302' }] }
     };
 
     function el(tag, attrs = {}, parent = null) {
@@ -70,18 +65,10 @@
       if (window.peer) window.peer.destroy();
       window.peer = host ? new Peer('rhinestone-' + code, peerConfig) : new Peer(peerConfig);
       window.peer.on('open', () => {
-        if (host) {
-          updateStatus('HOSTED: ' + code.toUpperCase() + ' - WAITING FOR FRIENDS...');
-          alert('Room Hosted! Code: ' + code);
-        } else {
-          updateStatus('CONNECTING TO ' + code.toUpperCase() + '...');
-          setupConn(window.peer.connect('rhinestone-' + code, { reliable: false }));
-        }
+        if (host) { updateStatus('HOSTED: ' + code.toUpperCase()); alert('Room Hosted! Code: ' + code); }
+        else { updateStatus('CONNECTING...'); setupConn(window.peer.connect('rhinestone-' + code, { reliable: false })); }
       });
-      window.peer.on('error', err => {
-        updateStatus('MP ERROR: ' + err.type);
-        alert('Multiplayer Error: ' + err.type + ' (Make sure Host clicked Host first!)');
-      });
+      window.peer.on('error', err => { updateStatus('MP ERROR: ' + err.type); alert('Error: ' + err.type); });
       if (host) window.peer.on('connection', conn => setupConn(conn));
     }
     function setupConn(conn) {
@@ -96,10 +83,10 @@
           const g = el('a-entity', {}, scene);
           el('a-entity', { class: 'r-head', 'gltf-model': '#head-model', 'tint-model': '', scale: '0.022 0.022 0.022' }, g);
           el('a-entity', { class: 'r-torso', 'gltf-model': '#torso-model', 'tint-model': '', scale: '0.022 0.022 0.022' }, g);
-          const lWrap = el('a-entity', { class: 'r-left' }, g);
-          el('a-entity', { 'gltf-model': '#arm-model', 'tint-model': '', rotation: '-90 0 0', position: '0 0.25 0', scale: '-0.025 0.025 0.025' }, lWrap);
-          const rWrap = el('a-entity', { class: 'r-right' }, g);
-          el('a-entity', { 'gltf-model': '#arm-model', 'tint-model': '', rotation: '-90 0 0', position: '0 0.25 0', scale: '0.025 0.025 0.025' }, rWrap);
+          const lW = el('a-entity', { class: 'r-left' }, g);
+          el('a-entity', { 'gltf-model': '#arm-model', 'tint-model': '', rotation: '-90 0 0', position: '0 0.04 0', scale: '-0.025 0.025 0.025' }, lW);
+          const rW = el('a-entity', { class: 'r-right' }, g);
+          el('a-entity', { 'gltf-model': '#arm-model', 'tint-model': '', rotation: '-90 0 0', position: '0 0.04 0', scale: '0.025 0.025 0.025' }, rW);
           window.remoteAvatars[conn.peer] = g;
         }
         const av = window.remoteAvatars[conn.peer];
@@ -127,7 +114,7 @@
     <input id="room-input" placeholder="Room Code" value="jamon1">
     <button onclick="startMultiplayer(true)">Host</button>
     <button onclick="startMultiplayer(false)">Join</button><br>
-    <small>Hold <b>Trigger</b> on walls to climb! Press <b>A</b> (or <b>B</b> key) for blood bait.</small>
+    <small>Hold <b>Trigger</b> on walls/cacti to climb! Press <b>A</b> (or <b>B</b> key) for blood bait.</small>
   </div>
   <script>
     Promise.all([loadScript(aframeUrl), loadScript(peerUrl)]).then(() => {
@@ -238,25 +225,31 @@
           this.collideBody(pos);
           this.pL.copy(lPos); this.pR.copy(rPos);
         },
+        getBoxSize: function (s) {
+          const g = s.getAttribute('geometry') || {};
+          const w = parseFloat(s.getAttribute('width')) || (g.radius ? g.radius * 2 : 1);
+          const h = parseFloat(s.getAttribute('height')) || g.height || 4;
+          const d = parseFloat(s.getAttribute('depth')) || (g.radius ? g.radius * 2 : 1);
+          return { w, h, d };
+        },
         hitHand: function (h) {
           if (Math.abs(h.x) > 57 || Math.abs(h.z) > 57) return true;
           for (let s of document.querySelectorAll('.climbable')) {
             let p = s.object3D.position;
-            let hw = (parseFloat(s.getAttribute('width')) || parseFloat(s.getAttribute('radius')) * 2 || 1) / 2 + 0.35;
-            let hd = (parseFloat(s.getAttribute('depth')) || parseFloat(s.getAttribute('radius')) * 2 || 1) / 2 + 0.35;
-            let top = p.y + (parseFloat(s.getAttribute('height')) || 4) / 2;
-            let bot = p.y - (parseFloat(s.getAttribute('height')) || 4) / 2;
-            if (Math.abs(h.x - p.x) < hw && Math.abs(h.z - p.z) < hd && h.y >= bot && h.y <= top + 0.25) return true;
+            let sz = this.getBoxSize(s);
+            let hw = sz.w / 2 + 0.35; let hd = sz.d / 2 + 0.35;
+            let top = p.y + sz.h / 2; let bot = p.y - sz.h / 2;
+            if (Math.abs(h.x - p.x) < hw && Math.abs(h.z - p.z) < hd && h.y >= bot && h.y <= top + 0.3) return true;
           }
           return false;
         },
         collideBody: function (pos) {
-          const bodyRadius = 0.45;
+          const bodyRadius = 0.4;
           for (let s of document.querySelectorAll('.climbable')) {
             let p = s.object3D.position;
-            let hw = (parseFloat(s.getAttribute('width')) || parseFloat(s.getAttribute('radius')) * 2 || 1) / 2 + bodyRadius;
-            let hd = (parseFloat(s.getAttribute('depth')) || parseFloat(s.getAttribute('radius')) * 2 || 1) / 2 + bodyRadius;
-            let top = p.y + (parseFloat(s.getAttribute('height')) || 4) / 2;
+            let sz = this.getBoxSize(s);
+            let hw = sz.w / 2 + bodyRadius; let hd = sz.d / 2 + bodyRadius;
+            let top = p.y + sz.h / 2;
             let dx = pos.x - p.x; let dz = pos.z - p.z;
             if (Math.abs(dx) < hw && Math.abs(dz) < hd) {
               if (pos.y >= top - 0.65 && this.vel.y <= 0) { pos.y = top; this.vel.y = 0; }
@@ -269,6 +262,7 @@
           }
         }
       });
+
       AFRAME.registerComponent('rhinestone-eyes', {
         init: function () { this.cam = document.querySelector('#player-cam'); this.pos = new THREE.Vector3(); this.tgt = new THREE.Vector3(); this.dir = new THREE.Vector3(); },
         tick: function (t, delta) {
@@ -288,8 +282,10 @@
             const mRad = 0.65;
             for (let s of document.querySelectorAll('.climbable')) {
               let p = s.object3D.position;
-              let hw = (parseFloat(s.getAttribute('width')) || parseFloat(s.getAttribute('radius')) * 2 || 1) / 2 + mRad;
-              let hd = (parseFloat(s.getAttribute('depth')) || parseFloat(s.getAttribute('radius')) * 2 || 1) / 2 + mRad;
+              const g = s.getAttribute('geometry') || {};
+              let w = parseFloat(s.getAttribute('width')) || (g.radius ? g.radius * 2 : 1);
+              let d = parseFloat(s.getAttribute('depth')) || (g.radius ? g.radius * 2 : 1);
+              let hw = w / 2 + mRad; let hd = d / 2 + mRad;
               let dx = mPos.x - p.x; let dz = mPos.z - p.z;
               if (Math.abs(dx) < hw && Math.abs(dz) < hd) {
                 let ox = hw - Math.abs(dx); let oz = hd - Math.abs(dz);
@@ -325,14 +321,13 @@
 
       const leftHand = el('a-entity', { id: 'left-hand', 'oculus-touch-controls': 'hand: left; model: false' }, rig);
       const leftPivot = el('a-entity', { rotation: '-90 0 0' }, leftHand);
-      el('a-entity', { class: 'local-tint', 'gltf-model': '#arm-model', 'tint-model': '', position: '0 0.25 0', scale: '-0.025 0.025 0.025' }, leftPivot);
+      el('a-entity', { class: 'local-tint', 'gltf-model': '#arm-model', 'tint-model': '', position: '0 0.04 0', scale: '-0.025 0.025 0.025' }, leftPivot);
 
       const rightHand = el('a-entity', { id: 'right-hand', 'oculus-touch-controls': 'hand: right; model: false' }, rig);
       const rightPivot = el('a-entity', { rotation: '-90 0 0' }, rightHand);
-      el('a-entity', { class: 'local-tint', 'gltf-model': '#arm-model', 'tint-model': '', position: '0 0.25 0', scale: '0.025 0.025 0.025' }, rightPivot);
+      el('a-entity', { class: 'local-tint', 'gltf-model': '#arm-model', 'tint-model': '', position: '0 0.04 0', scale: '0.025 0.025 0.025' }, rightPivot);
       el('a-light', { type: 'spot', color: '#fff2cc', intensity: '3.2', distance: '30', angle: '38', penumbra: '0.4' }, rightHand);
       rightHand.addEventListener('abuttondown', () => dropBlood(rig.object3D.position.x, rig.object3D.position.z));
-
       const monster = el('a-entity', { id: 'monster', position: '0 0 -35', 'rhinestone-eyes': '' }, scene);
       el('a-cylinder', { color: '#2e2a27', radius: '0.28', height: '1.35', position: '0 1.4 0.12', rotation: '24 0 0' }, monster);
       el('a-sphere', { color: '#2e2a27', radius: '0.32', position: '0 1.95 0.25' }, monster);
@@ -362,17 +357,27 @@
       el('a-box', { position: '-60 4 0', width: '1', height: '8', depth: '120', color: '#3d1e10' }, scene);
       el('a-box', { position: '60 4 0', width: '1', height: '8', depth: '120', color: '#3d1e10' }, scene);
 
-      const bldg = el('a-entity', { 'gltf-model': '#building-model', position: '-14 0 18', scale: '0.08 0.08 0.08' }, scene);
+      const bldg = el('a-entity', { 'gltf-model': '#building-model', position: '-14 0 18', rotation: '-90 0 0', scale: '0.08 0.08 0.08' }, scene);
       bldg.addEventListener('model-loaded', () => {
         const mesh = bldg.getObject3D('mesh');
         const box = new THREE.Box3().setFromObject(mesh);
         const center = box.getCenter(new THREE.Vector3());
         mesh.position.set(-center.x, -box.min.y, -center.z);
         mesh.traverse(n => { if (n.isMesh && n.material) { n.material.color.set('#8f5034'); n.material.roughness = 0.9; } });
+
+        bldg.object3D.updateMatrixWorld(true);
+        const worldBox = new THREE.Box3().setFromObject(bldg.object3D);
+        const size = worldBox.getSize(new THREE.Vector3());
+        const wCenter = worldBox.getCenter(new THREE.Vector3());
+        const t = 0.6, doorW = 2.6, sideW = Math.max(0.5, (size.x - doorW) / 2);
+
+        el('a-box', { class: 'climbable', position: `${wCenter.x} ${size.y/2} ${worldBox.min.z + t/2}`, width: size.x, height: size.y, depth: t, opacity: '0', transparent: 'true' }, scene);
+        el('a-box', { class: 'climbable', position: `${worldBox.min.x + t/2} ${size.y/2} ${wCenter.z}`, width: t, height: size.y, depth: size.z, opacity: '0', transparent: 'true' }, scene);
+        el('a-box', { class: 'climbable', position: `${worldBox.max.x - t/2} ${size.y/2} ${wCenter.z}`, width: t, height: size.y, depth: size.z, opacity: '0', transparent: 'true' }, scene);
+        el('a-box', { class: 'climbable', position: `${wCenter.x} ${size.y} ${wCenter.z}`, width: size.x, height: 0.4, depth: size.z, opacity: '0', transparent: 'true' }, scene);
+        el('a-box', { class: 'climbable', position: `${worldBox.min.x + sideW/2} ${size.y/2} ${worldBox.max.z - t/2}`, width: sideW, height: size.y, depth: t, opacity: '0', transparent: 'true' }, scene);
+        el('a-box', { class: 'climbable', position: `${worldBox.max.x - sideW/2} ${size.y/2} ${worldBox.max.z - t/2}`, width: sideW, height: size.y, depth: t, opacity: '0', transparent: 'true' }, scene);
       });
-      el('a-box', { class: 'climbable', position: '-14 3.5 12', width: '10', height: '7', depth: '0.5', opacity: '0', transparent: 'true' }, scene);
-      el('a-box', { class: 'climbable', position: '-19 3.5 18', width: '0.5', height: '7', depth: '12', opacity: '0', transparent: 'true' }, scene);
-      el('a-box', { class: 'climbable', position: '-9 3.5 18', width: '0.5', height: '7', depth: '12', opacity: '0', transparent: 'true' }, scene);
 
       [[-5, 12], [6, 8], [-6, -18], [7, -22]].forEach(([cx, cz]) => {
         el('a-cylinder', { class: 'climbable', position: `${cx} 2.2 ${cz}`, radius: '0.35', height: '4.4', color: '#2d5a27' }, scene);
