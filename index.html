@@ -121,17 +121,20 @@
         }
       });
       
-          AFRAME.registerComponent('gorilla-rig', {
-        schema: { pushForce: { type: 'number', default: 2.8 }, gravity: { type: 'number', default: -16.0 } },
+               AFRAME.registerComponent('gorilla-rig', {
+        schema: { pushForce: { type: 'number', default: 3.2 }, gravity: { type: 'number', default: -16.0 } },
         init: function () {
           this.vel = new THREE.Vector3();
           this.pL = new THREE.Vector3();
           this.pR = new THREE.Vector3();
           this.wL = new THREE.Vector3();
           this.wR = new THREE.Vector3();
-          this.stick = new THREE.Vector2();
           this.quat = new THREE.Quaternion();
           this.euler = new THREE.Euler(0, 0, 0, 'YXZ');
+          this.lTrigger = false;
+          this.rTrigger = false;
+          this.lGrabbing = false;
+          this.rGrabbing = false;
           this.ok = false;
           this.bound = false;
         },
@@ -144,10 +147,10 @@
 
           if (!this.bound) {
             this.bound = true;
-            this.lH.addEventListener('thumbstickmoved', e => this.stick.set(e.detail.x, e.detail.y));
-            this.lH.addEventListener('axismove', e => {
-              if (e.detail.axis && e.detail.axis.length >= 4) this.stick.set(e.detail.axis[2], e.detail.axis[3]);
-            });
+            this.lH.addEventListener('triggerdown', () => this.lTrigger = true);
+            this.lH.addEventListener('triggerup', () => { this.lTrigger = false; this.lGrabbing = false; });
+            this.rH.addEventListener('triggerdown', () => this.rTrigger = true);
+            this.rH.addEventListener('triggerup', () => { this.rTrigger = false; this.rGrabbing = false; });
           }
 
           const lPos = this.lH.object3D.position;
@@ -161,48 +164,70 @@
           this.euler.setFromQuaternion(this.quat, 'YXZ');
           const yawQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), this.euler.y);
 
-          // Hip-height floor reach (0.75m) or touching a building wall
-          if (this.wL.y <= 0.75 || this.hitHand(this.wL)) {
-            let d = new THREE.Vector3().subVectors(lPos, this.pL).applyQuaternion(yawQuat);
-            this.vel.x -= (d.x / dt) * 1.35 * this.data.pushForce;
-            this.vel.z -= (d.z / dt) * 1.35 * this.data.pushForce;
-            if (d.y < -0.003) this.vel.y = Math.max(this.vel.y, (-d.y / dt) * 0.8 * this.data.pushForce);
-          }
-
-          if (this.wR.y <= 0.75 || this.hitHand(this.wR)) {
-            let d = new THREE.Vector3().subVectors(rPos, this.pR).applyQuaternion(yawQuat);
-            this.vel.x -= (d.x / dt) * 1.35 * this.data.pushForce;
-            this.vel.z -= (d.z / dt) * 1.35 * this.data.pushForce;
-            if (d.y < -0.003) this.vel.y = Math.max(this.vel.y, (-d.y / dt) * 0.8 * this.data.pushForce);
-          }
-
-          // Left thumbstick smooth walking
-          if (Math.abs(this.stick.x) > 0.12 || Math.abs(this.stick.y) > 0.12) {
-            const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(yawQuat);
-            const right = new THREE.Vector3(1, 0, 0).applyQuaternion(yawQuat);
-            this.vel.addScaledVector(fwd, -this.stick.y * 45 * dt);
-            this.vel.addScaledVector(right, this.stick.x * 45 * dt);
-          }
-
           let pos = this.el.object3D.position;
-          const onGround = pos.y <= 0.02;
-          const drag = onGround ? 0.85 : 0.985;
+          const lHitWall = this.hitHand(this.wL);
+          const rHitWall = this.hitHand(this.wR);
 
-          this.vel.y += this.data.gravity * dt;
-          this.vel.x *= drag;
-          this.vel.z *= drag;
-          this.vel.x = THREE.MathUtils.clamp(this.vel.x, -16, 16);
-          this.vel.z = THREE.MathUtils.clamp(this.vel.z, -16, 16);
-          this.vel.y = THREE.MathUtils.clamp(this.vel.y, -20, 10);
+          // 1. TRIGGER WALL CLIMBING (Lock hand to wall and pull body!)
+          if (this.lTrigger && (lHitWall || this.lGrabbing)) {
+            this.lGrabbing = true;
+            let pull = new THREE.Vector3().subVectors(lPos, this.pL).applyQuaternion(yawQuat);
+            pos.sub(pull);
+            this.vel.copy(pull).multiplyScalar(-1 / dt); // Launch momentum when released!
+          } else {
+            this.lGrabbing = false;
+          }
 
-          pos.addScaledVector(this.vel, dt);
+          if (this.rTrigger && (rHitWall || this.rGrabbing)) {
+            this.rGrabbing = true;
+            let pull = new THREE.Vector3().subVectors(rPos, this.pR).applyQuaternion(yawQuat);
+            pos.sub(pull);
+            this.vel.copy(pull).multiplyScalar(-1 / dt);
+          } else {
+            this.rGrabbing = false;
+          }
+
+          const climbing = this.lGrabbing || this.rGrabbing;
+
+          // 2. NORMAL GORILLA ARM PUSHING (When not holding onto a wall)
+          if (!climbing) {
+            if (this.wL.y <= 0.72 || lHitWall) {
+              let d = new THREE.Vector3().subVectors(lPos, this.pL).applyQuaternion(yawQuat);
+              const spd = d.length() / dt;
+              if (spd > 0.25) {
+                this.vel.x -= (d.x / dt) * 1.45 * this.data.pushForce;
+                this.vel.z -= (d.z / dt) * 1.45 * this.data.pushForce;
+                const up = Math.max(-d.y / dt, spd * 0.32);
+                this.vel.y = Math.max(this.vel.y, up * 0.7 * this.data.pushForce);
+              }
+            }
+            if (this.wR.y <= 0.72 || rHitWall) {
+              let d = new THREE.Vector3().subVectors(rPos, this.pR).applyQuaternion(yawQuat);
+              const spd = d.length() / dt;
+              if (spd > 0.25) {
+                this.vel.x -= (d.x / dt) * 1.45 * this.data.pushForce;
+                this.vel.z -= (d.z / dt) * 1.45 * this.data.pushForce;
+                const up = Math.max(-d.y / dt, spd * 0.32);
+                this.vel.y = Math.max(this.vel.y, up * 0.7 * this.data.pushForce);
+              }
+            }
+
+            const onGround = pos.y <= 0.02;
+            const drag = onGround ? 0.86 : 0.985;
+            this.vel.y += this.data.gravity * dt;
+            this.vel.x *= drag;
+            this.vel.z *= drag;
+            this.vel.x = THREE.MathUtils.clamp(this.vel.x, -15, 15);
+            this.vel.z = THREE.MathUtils.clamp(this.vel.z, -15, 15);
+            this.vel.y = THREE.MathUtils.clamp(this.vel.y, -20, 10);
+            pos.addScaledVector(this.vel, dt);
+          }
+
           if (pos.y <= 0) { pos.y = 0; this.vel.y = 0; }
           pos.x = THREE.MathUtils.clamp(pos.x, -56, 56);
           pos.z = THREE.MathUtils.clamp(pos.z, -56, 56);
 
-          // Solid Building & Rooftop Collisions for Player Body
           this.collideBody(pos);
-
           this.pL.copy(lPos);
           this.pR.copy(rPos);
         },
@@ -213,7 +238,8 @@
             let hw = (parseFloat(s.getAttribute('width')) || parseFloat(s.getAttribute('radius')) * 2 || 1) / 2 + 0.35;
             let hd = (parseFloat(s.getAttribute('depth')) || parseFloat(s.getAttribute('radius')) * 2 || 1) / 2 + 0.35;
             let top = p.y + (parseFloat(s.getAttribute('height')) || 4) / 2;
-            if (Math.abs(h.x - p.x) < hw && Math.abs(h.z - p.z) < hd && h.y <= top + 0.2) return true;
+            let bot = p.y - (parseFloat(s.getAttribute('height')) || 4) / 2;
+            if (Math.abs(h.x - p.x) < hw && Math.abs(h.z - p.z) < hd && h.y >= bot && h.y <= top + 0.25) return true;
           }
           return false;
         },
@@ -224,30 +250,23 @@
             let hw = (parseFloat(s.getAttribute('width')) || parseFloat(s.getAttribute('radius')) * 2 || 1) / 2 + bodyRadius;
             let hd = (parseFloat(s.getAttribute('depth')) || parseFloat(s.getAttribute('radius')) * 2 || 1) / 2 + bodyRadius;
             let top = p.y + (parseFloat(s.getAttribute('height')) || 4) / 2;
-
             let dx = pos.x - p.x;
             let dz = pos.z - p.z;
             if (Math.abs(dx) < hw && Math.abs(dz) < hd) {
-              // Land on top of rooftop if jumping above it
-              if (pos.y >= top - 0.6 && this.vel.y <= 0) {
+              if (pos.y >= top - 0.65 && this.vel.y <= 0) {
                 pos.y = top;
                 this.vel.y = 0;
-              } else if (pos.y < top - 0.6) {
-                // Push player out of the nearest wall face
+              } else if (pos.y < top - 0.65) {
                 let overlapX = hw - Math.abs(dx);
                 let overlapZ = hd - Math.abs(dz);
-                if (overlapX < overlapZ) {
-                  pos.x += dx > 0 ? overlapX : -overlapX;
-                  this.vel.x = 0;
-                } else {
-                  pos.z += dz > 0 ? overlapZ : -overlapZ;
-                  this.vel.z = 0;
-                }
+                if (overlapX < overlapZ) { pos.x += dx > 0 ? overlapX : -overlapX; this.vel.x = 0; }
+                else { pos.z += dz > 0 ? overlapZ : -overlapZ; this.vel.z = 0; }
               }
             }
           }
         }
       });
+
 
            AFRAME.registerComponent('rhinestone-eyes', {
         init: function () { this.cam = document.querySelector('#player-cam'); this.pos = new THREE.Vector3(); this.tgt = new THREE.Vector3(); this.dir = new THREE.Vector3(); },
